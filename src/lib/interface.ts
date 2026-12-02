@@ -16,6 +16,10 @@ const DescriptorOptionSchema = z.object({
     default: z.string().optional(),
     values: z.array(z.string()).optional(),
     bundleDefault: z.string().optional()
+}).refine((option) => option.type !== 'enum' || (option.values?.length ?? 0) > 0, {
+    // An enum with nothing to choose from accepts no value; voltsdk refuses to load it.
+    message: 'an enum option needs its values',
+    path: ['values']
 });
 
 const DescriptorSchema = z.object({
