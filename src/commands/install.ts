@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { request } from 'undici';
@@ -68,6 +69,14 @@ const downloadToFile = async (url: string, target: string): Promise<void> => {
     });
 };
 
+const sha256Of = async (file: string): Promise<string> => {
+    const hash = crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) {
+        hash.update(chunk as Buffer);
+    }
+    return hash.digest('hex');
+};
+
 const writeWorkflowManifestCache = (username: string, name: string, version: VersionMetadata): void => {
     const target = manifestPath(username, name);
     writeJson(target, version.manifest);
@@ -97,8 +106,9 @@ export const register = (program: Command): void => {
                 throw err;
             }
             const version = pickVersion(pack, spec);
-            const publisher = pack.versions[version]?.manifest.publisher ?? key.username;
-            const target = installDir(publisher, key.name, version, platform);
+            // The cache is keyed by the package's scope, never the manifest's publisher: uninstall,
+            // list and voltsdk find a plugin by the name it is installed as.
+            const target = installDir(key.username, key.name, version, platform);
             if (fs.existsSync(target) && !opts.force) {
                 spinner.succeed(`${kleur.cyan(key.fullName)}@${version} already installed (${platform})`);
                 return;
@@ -122,6 +132,15 @@ export const register = (program: Command): void => {
             );
             ensureDir(downloadsDir());
             await downloadToFile(signed, archive);
+            if (platformAsset) {
+                const actual = await sha256Of(archive);
+                if (actual !== platformAsset.sha256.toLowerCase()) {
+                    fs.rmSync(archive, { force: true });
+                    spinner.fail(`sha256 mismatch for ${path.basename(archive)}: expected ${platformAsset.sha256}, got ${actual}`);
+                    process.exitCode = 1;
+                    return;
+                }
+            }
             spinner.text = `Extracting into ${target}…`;
             if (fs.existsSync(target)) {
                 fs.rmSync(target, { recursive: true, force: true });
